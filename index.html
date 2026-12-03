@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>钢琴课堂工具 v3.6（2026-12-03） · 星芽音乐成长手册</title>
+<title>钢琴课堂工具 v3.15（2026-12-03） · 星芽音乐成长手册</title>
 <style>
   /* ===================== 通用 ===================== */
   * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -492,7 +492,7 @@
     <div class="opt" data-speed="0.1" onclick="selSpeed(this,'0.1')"><span class="radio"></span>立刻</div>
     </div>
   </div>
-  <div class="dr-ver">钢琴课堂工具 v3.6 · 2026-12-03</div>
+  <div class="dr-ver">钢琴课堂工具 v3.15 · 2026-12-03</div>
 </div>
 
 <!-- ===================== 设置抽屉（综合练习用） ===================== -->
@@ -564,7 +564,15 @@
     </div>
   </div>
 
-  <div class="dr-ver">钢琴课堂工具 v3.6 · 2026-12-03</div>
+  <div class="dr-sec">
+    <div class="dr-title">休止符</div>
+    <div class="opt-grid">
+    <div class="opt sel" data-grest="0" onclick="genSelRest(this,0)"><span class="radio"></span>不显示<span class="opt-sub">空拍只留空位</span></div>
+    <div class="opt" data-grest="1" onclick="genSelRest(this,1)"><span class="radio"></span>显示<span class="opt-sub">空拍画成休止符</span></div>
+    </div>
+  </div>
+
+  <div class="dr-ver">钢琴课堂工具 v3.15 · 2026-12-03</div>
 </div>
 
 <script>
@@ -666,6 +674,12 @@ function vexNote(midi, durKey, clef, pref){
 function vexGhost(durKey){
   const d=VEX_DUR[durKey]||VEX_DUR.whole;
   return new VF.GhostNote({ duration:d.dur });
+}
+/* 可见休止符：时值码加 r（wr/hdr/hr/qr/8r）；位置按谱号取中线附近 */
+function vexRest(durKey, clef){
+  const d=VEX_DUR[durKey]||VEX_DUR.whole;
+  const key=(clef==='bass')?'d/3':'b/4';
+  return new VF.StaveNote({ keys:[key], duration:d.dur+'r', clef:clef });
 }
 /* 裁到指定矩形；不设像素尺寸，交给 fit 缩放 */
 function vexCropTo(svg, rect, pad){
@@ -1184,7 +1198,7 @@ function syncUiFromSetting(){
 <!-- ===================== 工具切换（底部，方便够得着） ===================== -->
 <div class="tabwrap">
   <div class="tabs">
-    <div class="brand">🎵 钢琴课堂工具<span class="ver">v3.6</span></div>
+    <div class="brand">🎵 钢琴课堂工具<span class="ver">v3.15</span></div>
     <button class="tab on" data-view="quiz" title="快捷键 1；空格换题">🎼 识谱练习</button>
     <button class="tab" data-view="keys" title="快捷键 2">🎹 认识键盘</button>
     <button class="tab" data-view="gen" title="快捷键 3；空格换一组">📖 综合练习</button>
@@ -1464,7 +1478,7 @@ renderRangePreview();
    ================================================================== */
 let genSetting={clef:'treble',beat:4,measures:1,low:60,high:72,
                 durs:{whole:false,dothalf:false,half:true,quarter:true,eighth:false},
-                accidental:false};
+                accidental:false,rests:false};
 let genCount=0;
 const GEN_KEY=STORE.gen;
 const GEN_DUR_BEAT={whole:8,dothalf:6,half:4,quarter:2,eighth:1};   // 以半拍为单位，避免浮点误差（附点二分=3拍=6）
@@ -1475,7 +1489,8 @@ function genLoad(){
   try{
     const t=localStorage.getItem(GEN_KEY); if(!t) return;
     const o=JSON.parse(t); if(!o||typeof o!=='object') return;
-    ['clef','beat','measures','low','high','accidental'].forEach(function(k){ if(o[k]!==undefined) genSetting[k]=o[k]; });
+    ['clef','beat','measures','low','high','accidental','rests'].forEach(function(k){ if(o[k]!==undefined) genSetting[k]=o[k]; });
+    genSetting.rests=!!genSetting.rests;
     if(o.durs&&typeof o.durs==='object'){
       ['whole','dothalf','half','quarter','eighth'].forEach(function(k){ if(typeof o.durs[k]==='boolean') genSetting.durs[k]=o.durs[k]; });
     }
@@ -1541,7 +1556,10 @@ function genRender(){
       const fits=pool.filter(function(pp){ return pp.b<=rem; });
       const pp=fits.length?fits[Math.floor(Math.random()*fits.length)]:(rem>=2?{d:'quarter',b:2}:{d:'eighth',b:1});
       if(pp.b>rem) break;
-      notes.push({m:genPickMidi(),d:pp.d,beat:Math.floor(pos/2)});
+      const mm=genPickMidi();
+      const isBlack=BLACK_PC.indexOf(((mm%12)+12)%12)>=0;
+      notes.push({m:mm,d:pp.d,beat:Math.floor(pos/2),s:pos,
+                  a:(isBlack && Math.random()<0.5)?'flat':'sharp'});   // 黑键：♯/♭ 各半
       pos+=pp.b; rem-=pp.b;
     }
     measures.push(notes);
@@ -1557,7 +1575,7 @@ function genRender(){
   /* 每小节先按最密小节估音符区，第一小节额外留谱号+拍号的位置；
      画完再实测：有音符越出小节线就加宽该小节重画（最多 3 遍） */
   const maxNotes=measures.reduce(function(m,a){ return Math.max(m,a.length); },1);
-  const baseNoteArea=Math.max(140,Math.min(170,maxNotes*20+16));   // 下限 140：谱号只占第一小节，别把比例拉得太开
+  const baseNoteArea=Math.max(190,Math.min(220,maxNotes*22+20));  // 下限 190：按半拍接管 x 后，八分音符之间要留得下一个符头
   /* 各小节的「音符区」等宽：第一小节额外加谱号+拍号的宽度，其余只留小节线余量。
      否则第一小节被谱号吃掉一块，同样多的音符会挤在一起，看着分布不均 */
   const BAR_PAD=12;
@@ -1595,30 +1613,63 @@ function genRender(){
         if(i===st.measures-1) new VF.StaveConnector(s1,s2).setType('boldDoubleRight').setXShift(mw).setContext(ctx).draw();
       }
 
-      /* 每个音留在自己的拍位上：进一个声部，另一个声部同位置补等长隐形休止 */
-      const tre=[], bas=[], runsT=[], runsB=[];
-      notes.forEach(function(n){
-        const d=n.d, is8=(d==='eighth');
-        if(isGrand){
-          /* 关键：另一行这个拍位是隐形休止，必须在这里断开连桁，
-             否则本行两个隔开的八分会连成一条横跨空隙的长桁 */
-          if(n.m>=60){
-            const nn=vexNote(n.m,d,'treble','sharp');
-            tre.push(nn); bas.push(vexGhost(d));
-            runsT.push({n:nn,e:is8,m:n.m,c:'treble',b:n.beat});
-            runsB.push({e:false});
-          }else{
-            const nn=vexNote(n.m,d,'bass','sharp');
-            bas.push(nn); tre.push(vexGhost(d));
-            runsB.push({n:nn,e:is8,m:n.m,c:'bass',b:n.beat});
-            runsT.push({e:false});
-          }
+      /* 每个音留在自己的拍位上；本行的「空隙」按记谱规则补休止符：
+         · 整小节都没音 → 一个「整小节休止」
+         · 其余按拍分组：整拍空 = 四分休止，半拍空 = 八分休止
+         · 关掉「休止符」时用隐形休止占位，拍位不受影响，但同样要断开连桁 */
+      const DUR_KEY=function(len){ return len>=8?'whole':len>=6?'dothalf':len>=4?'half':len>=2?'quarter':'eighth'; };
+      let wholeRest=null;    // 整小节休止：排版完要挪到小节中点
+      const pushRest=function(arr,runs,len,clef){
+        const key=DUR_KEY(len);
+        if(st.rests){
+          const rn=vexRest(key,clef);
+          arr.push(rn);
+          if(len>=MB) wholeRest=rn;
         }else{
-          const nn=vexNote(n.m,d,clefName,'sharp');
-          tre.push(nn);
-          runsT.push({n:nn,e:is8,m:n.m,c:clefName,b:n.beat});
+          arr.push(vexGhost(key));
         }
-      });
+        runs.push({e:false});
+      };
+      /* 空档按「能用的最大时值」合并：
+         · 对准半小节的两拍空 → 二分休止（一拍一拍的四分休止是外行写法）
+         · 一整拍空 → 四分休止
+         · 半拍空 → 八分休止
+         （整小节空的情况由 buildStaff 提前处理成整小节休止） */
+      const fillGap=function(arr,runs,from,to,clef){
+        let t=from;
+        while(t<to){
+          const left=to-t;
+          if(left>=4 && t%4===0){ pushRest(arr,runs,4,clef); t+=4; }        // 二分休止
+          else if(left>=2 && t%2===0){ pushRest(arr,runs,2,clef); t+=2; }   // 四分休止
+          else { pushRest(arr,runs,1,clef); t+=1; }                         // 八分休止
+        }
+      };
+      const buildStaff=function(which){
+        const clef=(which==='single')?clefName:which;
+        const mine=(which==='single')?function(){ return true; }
+          :(which==='treble'?function(n){ return n.m>=60; }:function(n){ return n.m<60; });
+        const arr=[], runs=[];
+        if(!notes.some(mine)){ pushRest(arr,runs,MB,clef); return {arr:arr,runs:runs,whole:wholeRest}; }   // 整小节空
+        let t=0;
+        notes.forEach(function(n){
+          const len=GEN_DUR_BEAT[n.d];
+          if(mine(n)){
+            if(n.s>t) fillGap(arr,runs,t,n.s,clef);   // 本行前面空出来的拍，补休止/隐形休止
+            const nn=vexNote(n.m,n.d,clef,n.a||'sharp');
+            arr.push(nn);
+            runs.push({n:nn,e:(n.d==='eighth'),m:n.m,c:clef,b:n.beat});
+            t=n.s+len;
+          }else{
+            runs.push({e:false});     // 另一只手的音：本行断开连桁，空出的拍留给后面的 fillGap 补
+          }
+        });
+        if(t<MB) fillGap(arr,runs,t,MB,clef);
+        return {arr:arr,runs:runs,whole:wholeRest};
+      };
+      const staffT=buildStaff(isGrand?'treble':'single');
+      const staffB=isGrand?buildStaff('bass'):null;
+      const tre=staffT.arr, runsT=staffT.runs;
+      const bas=staffB?staffB.arr:[], runsB=staffB?staffB.runs:[];
 
       const beams=vexMakeBeams(runsT);                    // 先建连桁并绑定，音符才不会画符尾
       if(isGrand) beams.push.apply(beams, vexMakeBeams(runsB));
@@ -1627,27 +1678,79 @@ function genRender(){
       const v2=isGrand?new VF.Voice({num_beats:st.beat,beat_value:4}).setStrict(false).addTickables(bas):null;
       /* 大谱表两行必须「联合排版」：同一拍上的上下两个音才会竖直对齐。
          分别 format 的话两行各按各的音符分布算间距，看起来就是错位的 */
-      /* 关键：加一条「看不见的八分网格」声部（每个半拍一个隐形休止）。
-         VexFlow 的 softmax 会让长音符的占位偏离拍点（二分本该从 50% 开始，实测 59%），
-         有了网格，每个半拍都有位置基准，音符才会严格落在自己的拍上。 */
-      const grid=[];
-      for(let g=0;g<MB;g++) grid.push(new VF.GhostNote({duration:'8'}));
-      const vg=new VF.Voice({num_beats:st.beat,beat_value:4}).setStrict(false).addTickables(grid);
-      const fm=new VF.Formatter({softmaxFactor:30});
-      const all=v2?[v1,v2,vg]:[v1,vg];
-      fm.joinVoices(all).format(all,fw);
+      /* 关键：每行各带一条「看不见的八分网格」声部（每个半拍一个隐形休止），
+         并且**两行分开排版**：
+         ① 网格让每个半拍都有位置基准，音符才落在自己拍上（softmax 默认会把长音符压偏）；
+         ② 分开排版是因为两行一起 format 时，VexFlow 会把休止符上下挪去「避让」另一行的音符，
+            结果休止符一会儿偏上一会儿偏下。两行结构相同，分开排也不会错位。 */
+      const mkGrid=function(){
+        const g=[];
+        for(let k=0;k<MB;k++) g.push(new VF.GhostNote({duration:'8'}));
+        return new VF.Voice({num_beats:st.beat,beat_value:4}).setStrict(false).addTickables(g);
+      };
+      const g1=mkGrid(), fm1=new VF.Formatter({softmaxFactor:30});
+      fm1.joinVoices([v1,g1]).format([v1,g1],fw);
+      let fm2=null;
+      if(v2){
+        const g2=mkGrid(); fm2=new VF.Formatter({softmaxFactor:30});
+        fm2.joinVoices([v2,g2]).format([v2,g2],fw);
+      }
+      /* 最后一步：按半拍网格接管每个拍位的 x。
+         VexFlow 的「两端对齐」会把最后一个音推到小节末尾（第 4 拍本该 75%，实测 91%），
+         跟 softmax 因子无关。这里直接把 tickContext 的 x 改成 tick/总tick × 音符区宽，
+         两行都用同一套映射，拍位既准确又上下对齐。 */
+      const snapX=function(fm, voice, width){
+        const tcs=fm.getTickContexts && fm.getTickContexts();
+        if(!tcs || !tcs.map) return;
+        const total=voice.getTotalTicks().value();
+        if(!total) return;
+        Object.keys(tcs.map).forEach(function(k){
+          tcs.map[k].setX(((+k)/total)*width);
+        });
+      };
+      /* 音符图形本身有一点左侧偏移（约 10 单位），给末尾留出余量，避免符尾/桁压到小节线 */
+      const areaW=s1.getNoteEndX()-s1.getNoteStartX()-20;
+      snapX(fm1, v1, areaW);
+      if(fm2) snapX(fm2, v2, areaW);
       v1.draw(ctx,s1);
       if(v2) v2.draw(ctx,s2);
       beams.forEach(function(bm){ bm.setContext(ctx).draw(); });
       passBeams.push.apply(passBeams, beams.map(function(bm){ return bm.__beats; }));
+
+      /* 休止符竖直位置校正：VexFlow 在某些组合下会把四分/八分休止符上下挪一格
+         （为了避让相邻音符），看起来忽高忽低。画完后按谱表中线统一校正回来。 */
+      if(st.rests){
+        const svgEl=box.querySelector('svg');
+        const fixStaff=function(stv){
+          if(!stv || !svgEl) return;
+          const mid=stv.getYForLine(2);
+          const top=stv.getYForLine(0)-6, bot=stv.getYForLine(4)+6;
+          [].forEach.call(svgEl.querySelectorAll('.vf-stavenote'), function(g){
+            const bb=g.getBBox();
+            if(bb.width>20) return;                        // 有符干的音符，跳过
+            const cy=bb.y+bb.height/2;
+            if(cy<top || cy>bot) return;                   // 不是本谱表的
+            const isQR=Math.abs(bb.height-30.2)<0.8;       // 四分休止
+            const is8R=Math.abs(bb.height-17.2)<0.8;       // 八分休止
+            if(!isQR && !is8R) return;
+            const dy=mid-cy;
+            if(Math.abs(dy)<0.8) return;
+            const tf=g.getAttribute('transform');
+            g.setAttribute('transform', (tf?tf+' ':'')+'translate(0,'+dy.toFixed(1)+')');
+          });
+        };
+        fixStaff(s1); if(isGrand) fixStaff(s2);
+      }
 
       /* 调试：记录每个音的实际 x 与累计半拍位置（window.__DBG 打开时才有内容） */
       if(window.__DBG){
         try{
           const ns1=tre.concat(bas).filter(function(nn){ return nn && nn.getAbsoluteX; });
           const start=s1.getNoteStartX(), end=s1.getNoteEndX();
+          const sum=function(arr){ return arr.reduce(function(a,nn){ return a+(nn.getTicks?nn.getTicks().value():0); },0); };
           window.__DBG_POS=window.__DBG_POS||[];
           window.__DBG_POS.push({ i:i, start:+start.toFixed(1), end:+end.toFixed(1),
+            treTicks:sum(tre), basTicks:sum(bas), mb:MB,
             notes:ns1.map(function(nn){ return +((nn.getAbsoluteX()-start)/(end-start)*100).toFixed(1); }) });
         }catch(e){}
       }
@@ -1781,6 +1884,13 @@ function genSelAcc(el,on){
   genSetting.accidental=!!on;
   genAfterChange();
 }
+/* 休止符显示：把「另一只手占着的拍位」画成可见休止符 */
+function genSelRest(el,on){
+  document.querySelectorAll('[data-grest]').forEach(function(o){ o.classList.remove('sel'); });
+  el.classList.add('sel');
+  genSetting.rests=!!on;
+  genAfterChange();
+}
 function genRangeLow(dir){
   let v=stepNatural(genSetting.low,dir);
   if(v>genSetting.high)v=genSetting.high;
@@ -1820,6 +1930,7 @@ function genSyncUi(){
   document.querySelectorAll('[data-gm]').forEach(function(o){ o.classList.toggle('sel',parseInt(o.getAttribute('data-gm'),10)===genSetting.measures); });
   document.querySelectorAll('[data-gbeat]').forEach(function(o){ o.classList.toggle('sel',parseInt(o.getAttribute('data-gbeat'),10)===genSetting.beat); });
   document.querySelectorAll('[data-gacc]').forEach(function(o){ o.classList.toggle('sel',(o.getAttribute('data-gacc')==='1')===!!genSetting.accidental); });
+  document.querySelectorAll('[data-grest]').forEach(function(o){ o.classList.toggle('sel',(o.getAttribute('data-grest')==='1')===!!genSetting.rests); });
   document.querySelectorAll('#genDrawer [data-dur]').forEach(function(o){ o.classList.toggle('on',!!genSetting.durs[o.dataset.dur]); });
   document.getElementById('genLowVal').textContent=midiToFull(genSetting.low);
   document.getElementById('genHighVal').textContent=midiToFull(genSetting.high);
